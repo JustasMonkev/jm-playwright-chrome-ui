@@ -18,7 +18,10 @@ const test = base.extend<{ context: BrowserContext }>({
       ],
     });
     // Keep what the test types away from Bitwarden's servers.
-    await context.route(/^https:\/\/[^/]*\.bitwarden\.(com|eu)\//, route => route.fulfill({ status: 400, body: '{}' }));
+    await context.route(/^https:\/\/([^/]*\.)?bitwarden\.(com|eu)\//, route => route.fulfill({ status: 400, body: '{}' }));
+    // Bitwarden opens a welcome tab a few seconds after install. Close it so it cannot take the foreground mid-test.
+    const welcome = context.pages()[1] ?? await context.waitForEvent('page');
+    await welcome.close();
     await use(context);
     await context.close();
   },
@@ -28,6 +31,9 @@ test.skip(!extensionPath, 'BITWARDEN_PATH is not set');
 
 test('clicks, types and navigates in the Bitwarden popup', async ({ page }) => {
   const popup = await openExtension(page, { path: extensionPath, timeout: 15_000 });
+  // The popup opens behind the page under test, where Chromium throttles rendering and every action takes
+  // a second or two. Bitwarden's login screens do not read the active tab, so bring the popup forward.
+  await popup.bringToFront();
   // On a fresh install Bitwarden may interrupt with an offer to become the default password manager.
   const skip = popup.getByRole('button', { name: 'Skip' });
   await popup.addLocatorHandler(skip, () => skip.click());
@@ -37,8 +43,11 @@ test('clicks, types and navigates in the Bitwarden popup', async ({ page }) => {
   await expect(popup.getByRole('button', { name: 'Back' })).toBeDisabled();
   while (await next.isEnabled())
     await next.click();
-  await popup.getByRole('button', { name: 'Log in' }).click();
-  await expect(popup).toHaveURL(/#\/login/);
+  // Bitwarden returns to the carousel when "Log in" is clicked before it has finished starting. Click until it sticks.
+  await expect(async () => {
+    await popup.getByRole('button', { name: 'Log in' }).click();
+    await expect(popup).toHaveURL(/#\/login/, { timeout: 1_000 });
+  }).toPass();
 
   // Type into the form and read the validation back.
   const email = popup.getByRole('textbox', { name: /Email address/ });

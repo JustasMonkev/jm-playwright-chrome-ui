@@ -82,8 +82,12 @@ what the first one saved. CI runs it against a fresh download.
 BITWARDEN_PATH=/path/to/unpacked/bitwarden npm run test:example
 ```
 
-Two things it shows that apply to other extensions too:
+Three things it shows that apply to other extensions too:
 
+- The returned page sits behind the page under test, which is what lets the
+  popup see that page as the active tab. Chromium throttles rendering there, so
+  each Playwright action takes about a second. Call `popup.bringToFront()` once
+  the popup no longer needs the active tab.
 - Headless Chromium reports `HeadlessChrome` in its user agent. Extensions that
   look for `Chrome/` there, as Bitwarden does, misbehave until the browser is
   launched with an ordinary `--user-agent`.
