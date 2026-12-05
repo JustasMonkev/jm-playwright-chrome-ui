@@ -18,6 +18,7 @@ function createHarness(options = {}) {
     events: [],
     openedURL: undefined,
     popupClosed: false,
+    triggerCount: 0,
     triggerParams: undefined,
   };
   const extensions = options.extensions || (() => [extension]);
@@ -47,6 +48,7 @@ function createHarness(options = {}) {
             return { extensions: extensions(++state.extensionReads) };
           }
           if (method === 'Extensions.triggerAction') {
+            state.triggerCount++;
             state.triggerParams = params;
             return {};
           }
@@ -54,7 +56,12 @@ function createHarness(options = {}) {
             return { targetInfos: tabTargets };
           if (method === 'Target.getTargets') {
             const index = Math.min(state.extensionTargetReads++, extensionTargets.length - 1);
-            return { targetInfos: extensionTargets[index] };
+            return { targetInfos: extensionTargets[index].filter(target => params.filter.some(entry => entry.type === target.type)) };
+          }
+          if (method === 'Browser.getWindowForTarget') {
+            if (options.tabHostedTargetIds?.includes(params.targetId))
+              return { windowId: 1 };
+            throw new Error('Browser window not found');
           }
           throw new Error(`Unexpected browser command: ${method}`);
         },
@@ -114,15 +121,35 @@ test('ignores MV3 worker and offscreen targets, preserves the active tab, and re
   expect(state.events.slice(-3)).toEqual(['new-page', 'target-front', 'popup-goto']);
 });
 
-test('finds a native popup after Chromium classifies it as a page', async () => {
+test('ignores extension pages opened in tabs', async () => {
   const popupURL = `chrome-extension://${extension.id}/popup.html`;
   const { page, state } = createHarness({
-    extensionTargets: [[], [{ targetId: 'popup-id', type: 'page', url: popupURL }]],
+    extensionTargets: [[], [
+      { targetId: 'welcome-id', type: 'page', url: `chrome-extension://${extension.id}/welcome.html` },
+      { targetId: 'popup-id', type: 'page', url: popupURL },
+    ]],
+    tabHostedTargetIds: ['welcome-id'],
   });
 
   await openExtension(page, { id: extension.id });
   expect(state.openedURL).toBe(popupURL);
 });
+
+for (const [title, vanishing] of [
+  ['reopens a popup dismissed while it was loading', [[], [{ targetId: 'dismissed-popup-id', type: 'other', url: '' }]]],
+  ['reopens a side panel that the click closed', [[{ targetId: 'open-panel-id', type: 'page', url: `chrome-extension://${extension.id}/panel.html` }]]],
+]) {
+  test(title, async () => {
+    const popupURL = `chrome-extension://${extension.id}/panel.html`;
+    const { page, state } = createHarness({
+      extensionTargets: [...vanishing, [], [{ targetId: 'popup-id', type: 'page', url: popupURL }]],
+    });
+
+    await openExtension(page, { id: extension.id });
+    expect(state.triggerCount).toBe(2);
+    expect(state.openedURL).toBe(popupURL);
+  });
+}
 
 for (const flags of ['g', 'y']) {
   test(`treats /${flags} name selectors as stateless`, async () => {

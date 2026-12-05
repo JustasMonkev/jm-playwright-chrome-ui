@@ -1,7 +1,7 @@
 import type { CDPSession, Page } from 'playwright-core';
 
 import { sendCDPCommand } from './cdp';
-import type { ChromeExtension, TargetInfo } from './types';
+import type { TargetInfo } from './types';
 
 export async function tabTargetIdForPage(page: Page, session: CDPSession): Promise<string> {
   await page.bringToFront();
@@ -9,25 +9,22 @@ export async function tabTargetIdForPage(page: Page, session: CDPSession): Promi
   return await matchingTabTargetId(session, page, pageTargetInfo);
 }
 
-export async function waitForExtensionPopupURL(session: CDPSession, extension: ChromeExtension, existingTargetIds: Set<string>, timeout: number): Promise<string> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const popupURL = await newExtensionTargetURL(session, extension.id, existingTargetIds);
-    if (popupURL)
-      return popupURL;
-    await delay(100);
-  }
-  throw new Error(`Extension "${extension.name}" did not open a popup within ${timeout}ms. Make sure the extension has a default action popup.`);
-}
-
-export async function extensionTargets(session: CDPSession, extensionId: string): Promise<TargetInfo[]> {
+export async function popupTargets(session: CDPSession, tabTargetIds: Set<string>): Promise<TargetInfo[]> {
   // Native popups start as "other" and Chromium may later classify them as "page".
   const { targetInfos } = await sendCDPCommand<{ targetInfos: TargetInfo[] }>(session, 'Target.getTargets', {
     filter: [{ type: 'page' }, { type: 'other' }],
   });
-  return targetInfos.filter(target =>
-    (target.type === 'page' || target.type === 'other') &&
-    target.url.startsWith(`chrome-extension://${extensionId}/`));
+  const popups: TargetInfo[] = [];
+  for (const target of targetInfos) {
+    if (tabTargetIds.has(target.targetId))
+      continue;
+    // Pages in tabs, such as install-time welcome pages, belong to a browser window. Native popups and side panels do not.
+    if (await session.send('Browser.getWindowForTarget', { targetId: target.targetId }).then(() => true, () => false))
+      tabTargetIds.add(target.targetId);
+    else
+      popups.push(target);
+  }
+  return popups;
 }
 
 async function pageTargetInfoFor(page: Page): Promise<TargetInfo> {
@@ -65,17 +62,4 @@ function matchesPageTarget(tabTarget: TargetInfo, pageTarget: TargetInfo): boole
   return tabTarget.browserContextId === pageTarget.browserContextId &&
     tabTarget.url === pageTarget.url &&
     tabTarget.title === pageTarget.title;
-}
-
-async function newExtensionTargetURL(session: CDPSession, extensionId: string, existingTargetIds: Set<string>): Promise<string | undefined> {
-  const targets = (await extensionTargets(session, extensionId))
-      .filter(target => !existingTargetIds.has(target.targetId));
-  if (targets.length === 1)
-    return targets[0].url;
-  if (targets.length > 1)
-    throw new Error(`Extension "${extensionId}" opened multiple popup-like targets: ${targets.map(target => target.url).join(', ')}`);
-}
-
-async function delay(ms: number): Promise<void> {
-  await new Promise(resolve => setTimeout(resolve, ms));
 }
