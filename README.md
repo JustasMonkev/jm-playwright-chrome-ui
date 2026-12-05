@@ -71,6 +71,24 @@ has registered its listeners. Give the worker a moment after launch before
 triggering an action that relies on `chrome.action.onClicked` or on a side panel
 opened by the click.
 
+## Real Extension Example
+
+[`examples/bitwarden.spec.ts`](examples/bitwarden.spec.ts) drives the popup of
+Bitwarden's published build the way a client test would: clicks, typing,
+checkboxes, a menu, a dialog, keyboard submission, and a second popup that sees
+what the first one saved. CI runs it against a fresh download.
+
+```bash
+BITWARDEN_PATH=/path/to/unpacked/bitwarden npm run test:example
+```
+
+Two things it shows that apply to other extensions too:
+
+- Headless Chromium reports `HeadlessChrome` in its user agent. Extensions that
+  look for `Chrome/` there, as Bitwarden does, misbehave until the browser is
+  launched with an ordinary `--user-agent`.
+- The returned page is a tab, so popup code that calls `window.close()` closes it.
+
 This release is tested with Playwright 1.65.x and requires Node.js 22 or newer.
 CI covers Node.js 22 and 24.
 

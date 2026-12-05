@@ -43,6 +43,7 @@
     "report": "playwright show-report playwright-report",
     "test": "npm run build && playwright test",
     "test:e2e": "npm run build && playwright test tests/mv3-extension.spec.ts",
+    "test:example": "npm run build && playwright test examples",
     "test:report": "npm test && npm run report",
     "test:unit": "npm run build && playwright test tests/unit.spec.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
