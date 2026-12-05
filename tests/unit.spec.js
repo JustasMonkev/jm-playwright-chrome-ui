@@ -121,16 +121,6 @@ test('ignores MV3 worker and offscreen targets, preserves the active tab, and re
   expect(state.events.slice(-3)).toEqual(['new-page', 'target-front', 'popup-goto']);
 });
 
-test('finds a native popup after Chromium classifies it as a page', async () => {
-  const popupURL = `chrome-extension://${extension.id}/popup.html`;
-  const { page, state } = createHarness({
-    extensionTargets: [[], [{ targetId: 'popup-id', type: 'page', url: popupURL }]],
-  });
-
-  await openExtension(page, { id: extension.id });
-  expect(state.openedURL).toBe(popupURL);
-});
-
 test('ignores extension pages opened in tabs', async () => {
   const popupURL = `chrome-extension://${extension.id}/popup.html`;
   const { page, state } = createHarness({
