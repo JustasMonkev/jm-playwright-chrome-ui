@@ -12,7 +12,7 @@ profile or any browser exposed to untrusted remote debugging clients.
 ## Install
 
 ```bash
-npm install playwright@1.62 jm-playwright-chrome-ui
+npm install playwright@1.65 jm-playwright-chrome-ui
 npx playwright install chromium
 ```
 
@@ -53,14 +53,25 @@ try {
 Selectors can use `id`, `name`, `path`, or a combination of those fields. Passing
 both `name` and `path` is recommended when more than one extension may be loaded.
 
-Playwright 1.62 does not expose the native toolbar popup as a `Page`.
+Playwright 1.65 does not expose the native toolbar popup as a `Page`.
 `openExtension` therefore returns a fresh, tab-hosted copy of the detected popup
 URL. It brings the original page back to the foreground before loading that copy,
 so popup code that queries the active tab still sees the page under test. Popup
 startup code runs in both the native popup and the tab-hosted copy; keep
 irreversible startup effects out of popup initialization.
 
-This release is tested with Playwright 1.62.x and requires Node.js 22 or newer.
+Extension pages that open in tabs, such as install-time welcome pages, are not
+mistaken for the popup, and a popup that such a tab dismisses while it loads is
+opened again. A side panel that the action opens is returned the same way.
+`openExtension` fails when the action has no popup or is disabled for the page,
+as Redux DevTools is on pages without a store.
+
+Chrome drops action clicks sent before a just-loaded extension's service worker
+has registered its listeners. Give the worker a moment after launch before
+triggering an action that relies on `chrome.action.onClicked` or on a side panel
+opened by the click.
+
+This release is tested with Playwright 1.65.x and requires Node.js 22 or newer.
 CI covers Node.js 22 and 24.
 
 ## Release Checks

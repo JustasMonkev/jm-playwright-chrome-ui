@@ -3,8 +3,8 @@ import * as path from 'node:path';
 import type { CDPSession, Page } from 'playwright-core';
 
 import { browserFrom, sendCDPCommand, withBrowserSession } from './cdp';
-import { extensionTargets, tabTargetIdForPage, waitForExtensionPopupURL } from './targets';
-import type { ChromeExtension, ChromeUITarget, ExtensionActionOptions, ExtensionSelector } from './types';
+import { popupTargets, tabTargetIdForPage } from './targets';
+import type { ChromeExtension, ChromeUITarget, ExtensionActionOptions, ExtensionSelector, TargetInfo } from './types';
 
 const kDefaultTimeout = 5000;
 
@@ -36,18 +36,41 @@ export async function openExtension(page: Page, options: ExtensionActionOptions)
       waitForExtension(session, options, timeout),
       tabTargetIdForPage(page, session),
     ]);
-    return await triggerActionAndFindPopupURL(session, extension, targetId, timeout);
+    return await triggerActionAndFindPopupURL(session, page, extension, targetId, timeout);
   });
   return await pageForPopupURL(page, popupURL, timeout);
 }
 
-async function triggerActionAndFindPopupURL(session: CDPSession, extension: ChromeExtension, targetId: string, timeout: number): Promise<string> {
-  const existingTargetIds = new Set((await extensionTargets(session, extension.id)).map(target => target.targetId));
-  await sendCDPCommand(session, 'Extensions.triggerAction', {
-    id: extension.id,
-    targetId,
-  });
-  return await waitForExtensionPopupURL(session, extension, existingTargetIds, timeout);
+async function triggerActionAndFindPopupURL(session: CDPSession, page: Page, extension: ChromeExtension, targetId: string, timeout: number): Promise<string> {
+  const isOwn = (popup: TargetInfo) => popup.url.startsWith(`chrome-extension://${extension.id}/`);
+  const triggerAction = () => sendCDPCommand(session, 'Extensions.triggerAction', { id: extension.id, targetId });
+  const tabTargetIds = new Set<string>();
+  const stalePopups = await popupTargets(session, tabTargetIds);
+  const staleIds = new Set(stalePopups.map(popup => popup.targetId));
+  await triggerAction();
+
+  const deadline = Date.now() + timeout;
+  let popupSeen = stalePopups.some(isOwn);
+  while (Date.now() < deadline) {
+    const popups = await popupTargets(session, tabTargetIds);
+    const fresh = popups.filter(popup => !staleIds.has(popup.targetId));
+    const loaded = fresh.filter(isOwn);
+    if (loaded.length === 1)
+      return loaded[0].url;
+    if (loaded.length > 1)
+      throw new Error(`Extension "${extension.name}" opened multiple popup-like targets: ${loaded.map(popup => popup.url).join(', ')}`);
+    if (fresh.length || popups.some(isOwn)) {
+      popupSeen = true;
+    } else if (popupSeen) {
+      // The click closed an open side panel, or a tab activated while the popup loaded,
+      // typically an install-time welcome page, and dismissed it. Click again.
+      popupSeen = false;
+      await page.bringToFront();
+      await triggerAction();
+    }
+    await delay(100);
+  }
+  throw new Error(`Extension "${extension.name}" did not open a popup within ${timeout}ms. Make sure the extension has an action popup and its action is enabled for this tab.`);
 }
 
 async function pageForPopupURL(page: Page, popupURL: string, timeout: number): Promise<Page> {
